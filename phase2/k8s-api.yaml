@@ -1,0 +1,103 @@
+# GreenOps FastAPI backend and real Kubernetes Job API.
+# Create greenops-secrets before applying this file.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: greenops-job-runner
+  namespace: greenops
+rules:
+- apiGroups: ["batch"]
+  resources: ["jobs"]
+  verbs: ["create", "get", "list", "watch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: greenops-job-runner
+  namespace: greenops
+subjects:
+- kind: ServiceAccount
+  name: default
+  namespace: greenops
+roleRef:
+  kind: Role
+  name: greenops-job-runner
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: greenops-api
+  namespace: greenops
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: greenops-api
+  template:
+    metadata:
+      labels:
+        app: greenops-api
+    spec:
+      serviceAccountName: default
+      containers:
+      - name: api
+        image: ghcr.io/agastya-nambiar/greenops-api:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: GREENOPS_TEACHER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: greenops-secrets
+              key: api-teacher-key
+        - name: GREENOPS_STUDENT_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: greenops-secrets
+              key: api-student-key
+        - name: GREENOPS_DB_PATH
+          value: /data/greenops.db
+        - name: GREENOPS_EXECUTION_DB
+          value: /data/greenops-executions.db
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "50m"
+          limits:
+            memory: "384Mi"
+            cpu: "300m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: api-data
+          mountPath: /data
+      volumes:
+      - name: api-data
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: greenops-api
+  namespace: greenops
+spec:
+  selector:
+    app: greenops-api
+  ports:
+  - port: 8000
+    targetPort: 8000
+    nodePort: 30080
+  type: NodePort

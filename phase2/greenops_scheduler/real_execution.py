@@ -9,6 +9,9 @@ import json
 import os
 import sqlite3
 import subprocess
+import ssl
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 
@@ -30,6 +33,29 @@ def _db():
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+def _in_cluster_request(method: str, path: str, payload=None):
+    host = os.getenv("KUBERNETES_SERVICE_HOST")
+    if not host:
+        return None
+    token = Path("/var/run/secrets/kubernetes.io/serviceaccount/token").read_text().strip()
+    context = ssl.create_default_context(
+        cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    )
+    request = urllib.request.Request(
+        f"https://{host}:443{path}",
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, context=context, timeout=15) as response:
+            raw = response.read()
+            return json.loads(raw.decode()) if raw else {}
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")
+        raise RuntimeError(f"Kubernetes API error {exc.code}: {detail}") from exc
 
 
 @dataclass(frozen=True)
@@ -63,8 +89,11 @@ def submit_job(request: ExecutionRequest) -> dict:
                                                      "limits": {"cpu": "250m", "memory": "256Mi"}}
                                   }]}}}}
         try:
-            subprocess.run(["kubectl", "apply", "-f", "-"], input=json.dumps(job),
-                           text=True, capture_output=True, check=True)
+            if os.getenv("KUBERNETES_SERVICE_HOST"):
+                _in_cluster_request("POST", f"/apis/batch/v1/namespaces/{request.namespace}/jobs", job)
+            else:
+                subprocess.run(["kubectl", "apply", "-f", "-"], input=json.dumps(job),
+                               text=True, capture_output=True, check=True)
         except FileNotFoundError as exc:
             raise RuntimeError("kubectl is unavailable; real execution requires K3s") from exc
         except subprocess.CalledProcessError as exc:
@@ -93,9 +122,13 @@ def sync_job(job_id: str):
     if not record:
         return None
     try:
-        result = subprocess.run(["kubectl", "get", "job", job_id, "-n", record["namespace"],
-                                "-o", "json"], text=True, capture_output=True, check=True)
-        spec = json.loads(result.stdout).get("status", {})
+        if os.getenv("KUBERNETES_SERVICE_HOST"):
+            body = _in_cluster_request("GET", f"/apis/batch/v1/namespaces/{record['namespace']}/jobs/{job_id}")
+        else:
+            result = subprocess.run(["kubectl", "get", "job", job_id, "-n", record["namespace"],
+                                    "-o", "json"], text=True, capture_output=True, check=True)
+            body = json.loads(result.stdout)
+        spec = body.get("status", {})
         if spec.get("completionTime"):
             status, finished = "SUCCEEDED", spec["completionTime"]
         elif spec.get("failed", 0) > 0:
