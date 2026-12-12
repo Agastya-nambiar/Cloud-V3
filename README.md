@@ -28,6 +28,8 @@ phase1/           FastAPI backend API
 phase2/           GreenOps scheduling engine
   greenops_scheduler/
     engine.py          Core scheduler with SCI per job
+    real_execution.py  Lightweight kubectl Job submission/status adapter
+    telemetry.py       CloudWatch-calibrated energy estimate
   carbon_model/
     sci_calculator.py  ISO 21031 SCI calculator
     intensity.py       Carbon point validation
@@ -72,6 +74,18 @@ python run_tests.py
 Tests are offline and use deterministic fixtures. External APIs are optional.
 Deployment records use SQLite; set `GREENOPS_DB_PATH` to a mounted volume in
 Kubernetes if records must survive container replacement.
+
+## Real execution mode
+
+The `greenops_scheduler.real_execution` module can submit an actual
+Kubernetes Job through the `kubectl` CLI, record submission/completion in
+SQLite, and preserve estimated energy/carbon and deadline metadata. It is
+intentionally lightweight for the single-node t3.small. The energy value is
+CloudWatch-calibrated/modelled, not direct electrical telemetry.
+
+The multi-region, workload-splitting, and carbon-budget views remain
+simulation/admission-policy features until they are connected to separate
+Kubernetes Jobs and independently sourced regional execution environments.
 
 ## Quick Test (SCI Calculator)
 
