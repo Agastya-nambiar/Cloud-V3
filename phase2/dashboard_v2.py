@@ -600,6 +600,57 @@ col5.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
+# ── v3 Transparency and Operations Panel ───────────────────────────────────
+st.markdown('<div class="section-header">🔎 v3 Transparency & Operations</div>', unsafe_allow_html=True)
+status_cols = st.columns(4)
+source_label = source or "Unknown"
+energy_label = "Estimated from configured workload power"
+intensity_label = "Average grid intensity"
+freshness_label = "Unavailable"
+if forecast_slots:
+    try:
+        newest = pd.to_datetime(forecast_slots[0]["timestamp"], utc=True)
+        age_minutes = max(0, (pd.Timestamp.now(tz="UTC") - newest).total_seconds() / 60)
+        freshness_label = f"{age_minutes:.0f} min old"
+    except (KeyError, TypeError, ValueError):
+        freshness_label = "Timestamp unavailable"
+
+status_cols[0].metric("Data source", source_label)
+status_cols[1].metric("Energy mode", "Estimated")
+status_cols[2].metric("Intensity type", intensity_label)
+status_cols[3].metric("Forecast freshness", freshness_label)
+
+with st.expander("How this run was calculated", expanded=False):
+    scheduled = green_sum.get("scheduled", 0)
+    total = green_sum.get("workloads", len(workloads))
+    misses = green_sum.get("sla_misses", 0)
+    flexible_count = sum(1 for w in workloads if w.flexible)
+    st.markdown(
+        f"**Scheduler decision:** GreenOps evaluated {flexible_count} flexible workload(s) "
+        f"against consecutive feasible windows and selected the lowest average-carbon "
+        f"window while preserving release/deadline constraints."
+    )
+    detail_cols = st.columns(4)
+    detail_cols[0].write(f"**Scheduled:** {scheduled}/{total}")
+    detail_cols[1].write(f"**SLA misses:** {misses}")
+    detail_cols[2].write(f"**PUE:** {pue:.2f}")
+    detail_cols[3].write("**Hardware profile:** t3.small estimate")
+    st.caption(
+        "SCI includes operational and allocated embodied-carbon estimates. "
+        "Energy is not direct Kepler telemetry in this deployment. "
+        "Live providers may fall back to labelled demo data when unavailable."
+    )
+    st.dataframe(
+        pd.DataFrame([
+            {"Check": "Forecast source", "Value": source_label},
+            {"Check": "Energy source", "Value": energy_label},
+            {"Check": "Carbon intensity", "Value": intensity_label},
+            {"Check": "Node mode", "Value": "Single-lane scheduler simulation"},
+        ]),
+        hide_index=True,
+        use_container_width=True,
+    )
+
 # ── SCI Comparison Charts ───────────────────────────────────────────────────
 st.markdown('<div class="section-header">📐 Software Carbon Intensity (ISO 21031)</div>', unsafe_allow_html=True)
 
@@ -707,7 +758,7 @@ if base_sci and green_sci:
 
 # ── Carbon Forecast Chart ───────────────────────────────────────────────────
 st.divider()
-st.markdown('<div class="section-header">📈 24-Hour Marginal Carbon Forecast</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-header">📈 24-Hour Average Carbon Forecast</div>', unsafe_allow_html=True)
 
 if forecast_slots:
     df_forecast = pd.DataFrame(forecast_slots)
