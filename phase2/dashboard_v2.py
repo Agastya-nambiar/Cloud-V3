@@ -12,11 +12,13 @@ Features:
 from pathlib import Path
 import sys
 import time
+import os
 from datetime import datetime, timezone
 
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import requests
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
@@ -650,6 +652,51 @@ with st.expander("How this run was calculated", expanded=False):
         hide_index=True,
         use_container_width=True,
     )
+
+with st.expander("🚀 Run a real Kubernetes workload", expanded=False):
+    st.caption("Submit and monitor an actual Kubernetes Job from this dashboard.")
+    api_url = os.getenv("GREENOPS_API_URL", "http://greenops-api:8000").rstrip("/")
+    api_key = os.getenv("GREENOPS_TEACHER_API_KEY", "")
+    with st.form("real_job_form"):
+        job_id = st.text_input("Job ID", value="dashboard-job-1", max_chars=63)
+        workload_id = st.text_input("Workload ID", value="dashboard-workload-1", max_chars=63)
+        image = st.text_input("Container image", value="busybox:1.36")
+        command_text = st.text_input("Command", value="echo GreenOps real job; sleep 10")
+        submitted = st.form_submit_button("Submit real Job", type="primary")
+    if submitted:
+        if not api_key:
+            st.error("API key is not configured in the dashboard deployment.")
+        else:
+            payload = {
+                "job_id": job_id.strip().lower(),
+                "workload_id": workload_id.strip().lower(),
+                "image": image.strip(),
+                "command": ["sh", "-c", command_text],
+                "estimated_energy_kwh": 0.002,
+                "estimated_carbon_g": 1.2,
+            }
+            try:
+                response = requests.post(
+                    f"{api_url}/api/v1/jobs", json=payload,
+                    headers={"X-API-Key": api_key}, timeout=15,
+                )
+                if response.ok:
+                    st.success(f"Job submitted: {payload['job_id']}")
+                    st.json(response.json())
+                else:
+                    st.error(f"API rejected the job ({response.status_code}): {response.text}")
+            except requests.RequestException as exc:
+                st.error(f"Could not reach the GreenOps API: {exc}")
+    if api_key:
+        try:
+            jobs_response = requests.get(
+                f"{api_url}/api/v1/jobs", headers={"X-API-Key": api_key}, timeout=10,
+            )
+            if jobs_response.ok and jobs_response.json().get("jobs"):
+                st.dataframe(pd.DataFrame(jobs_response.json()["jobs"]),
+                             hide_index=True, use_container_width=True)
+        except requests.RequestException:
+            st.caption("Live job history is temporarily unavailable.")
 
 # ── SCI Comparison Charts ───────────────────────────────────────────────────
 st.markdown('<div class="section-header">📐 Software Carbon Intensity (ISO 21031)</div>', unsafe_allow_html=True)

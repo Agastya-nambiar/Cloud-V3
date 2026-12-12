@@ -40,6 +40,14 @@ spec:
               name: greenops-secrets
               key: electricity-maps-token
               optional: true
+        - name: GREENOPS_API_URL
+          value: "http://greenops-api:8000"
+        - name: GREENOPS_TEACHER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: greenops-secrets
+              key: api-teacher-key
+              optional: true
         resources:
           requests:
             memory: "256Mi"
